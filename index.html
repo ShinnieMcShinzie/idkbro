@@ -1,0 +1,628 @@
+```name=index.html
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Idk — Worldwiki (single-file)</title>
+
+  <!-- Cytoscape for graph -->
+  <script src="https://unpkg.com/cytoscape@3.24.0/dist/cytoscape.min.js"></script>
+  <!-- Marked for markdown parsing -->
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <!-- DOMPurify for sanitization -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/2.4.0/purify.min.js"></script>
+
+  <style>
+    :root{
+      --bg:#0f1113;
+      --card:#121318;
+      --muted:#9aa4b2;
+      --accent:#6b8fa7;
+      --soft:#183248;
+      --glass: rgba(255,255,255,0.03);
+      --rounded:14px;
+      --glass-2: rgba(255,255,255,0.02);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+      color-scheme: dark;
+    }
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0;
+      background: linear-gradient(180deg, #0b0d0f 0%, #0f1113 100%);
+      color:#e6eef6;
+      -webkit-font-smoothing:antialiased;
+      -moz-osx-font-smoothing:grayscale;
+      font-size:15px;
+    }
+    .topbar{
+      height:64px;
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      padding:0 20px;
+      border-bottom:1px solid rgba(255,255,255,0.03);
+      backdrop-filter: blur(6px);
+      background: linear-gradient(180deg, rgba(255,255,255,0.01), transparent);
+    }
+    .topbar h1{font-weight:600; margin:0; font-size:18px}
+    .controls{display:flex; gap:10px; align-items:center}
+    .controls input{
+      background:var(--glass-2);
+      border:1px solid rgba(255,255,255,0.03);
+      color:var(--muted);
+      padding:8px 10px;
+      border-radius:10px;
+      min-width:200px;
+    }
+    .controls button{
+      background:linear-gradient(180deg,var(--accent),#4f7188);
+      color:white;
+      padding:8px 10px;
+      border-radius:10px;
+      border:none;
+      cursor:pointer;
+    }
+
+    .layout{
+      display:grid;
+      grid-template-columns:320px 1fr;
+      gap:20px;
+      padding:20px;
+      align-items:start;
+    }
+    .left{position:sticky; top:84px; height:calc(100vh - 120px); overflow:auto}
+    .card{
+      background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+      border-radius:var(--rounded);
+      padding:14px;
+      margin-bottom:14px;
+      box-shadow: 0 6px 18px rgba(0,0,0,0.5);
+      border:1px solid rgba(255,255,255,0.02);
+    }
+    #entries-list{display:flex;flex-direction:column; gap:8px; margin-top:8px}
+    .entry-tile{
+      display:flex; gap:10px; align-items:center;
+      padding:8px; border-radius:10px; cursor:pointer;
+      background:linear-gradient(180deg, rgba(255,255,255,0.01), transparent);
+      border:1px solid rgba(255,255,255,0.015);
+    }
+    .entry-tile .title{font-weight:600}
+    .entry-tile .meta{font-size:12px; color:var(--muted)}
+
+    .content{min-height:80vh; padding:8px}
+    .entry-view{
+      border-radius:18px;
+      padding:24px;
+      position:relative;
+      overflow:hidden;
+      background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+      border:1px solid rgba(255,255,255,0.02);
+      transition:background-image .2s ease;
+    }
+    .entry-hero{
+      display:flex; gap:20px; align-items:center;
+      margin-bottom:18px;
+    }
+    .portrait{
+      width:140px; height:180px; flex:0 0 140px; border-radius:12px;
+      background-size:cover; background-position:center; border:1px solid rgba(255,255,255,0.03);
+    }
+    .infobox{flex:1}
+    .entry-body{line-height:1.6; color:#dbe9f5}
+    a.wikilink{color:var(--accent); text-decoration:underline; cursor:pointer}
+
+    .graph-canvas{height:320px; border-radius:10px; background:var(--card); padding:8px}
+
+    .modal{position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,0.4)}
+    .modal.hidden{display:none}
+    .modal-inner{width:880px; max-width:95%; padding:16px}
+    .modal header{display:flex; justify-content:space-between; align-items:center}
+    #editor-content{width:100%; background:var(--glass); color:var(--muted); border-radius:10px; padding:10px; border:1px solid rgba(255,255,255,0.02)}
+    .editor-actions{display:flex; gap:10px; justify-content:flex-end; margin-top:8px}
+    button{font:inherit}
+    .empty .intro{color:var(--muted); padding:50px 20px; text-align:center}
+
+    /* small screens */
+    @media (max-width:880px){
+      .layout{grid-template-columns:1fr; padding:12px}
+      .left{position:static; height:auto}
+      .graph-canvas{height:200px}
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="site-title">Idk — Worldwiki</h1>
+    <div class="controls">
+      <input id="search" placeholder="Search entries..." />
+      <button id="new-entry">+ New</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="left">
+      <section class="card" id="index-card">
+        <h2>Entries</h2>
+        <div id="entries-list"></div>
+      </section>
+
+      <section class="card" id="graph-card">
+        <h2>Graph</h2>
+        <div id="graph" class="graph-canvas"></div>
+      </section>
+    </aside>
+
+    <section class="content" id="content-area">
+      <div id="entry-view" class="entry-view empty">
+        <div class="intro">Select an entry to view it.</div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Editor modal -->
+  <div id="editor-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-inner card">
+      <header><span id="editor-title">Edit Entry</span><button id="editor-close">×</button></header>
+      <input id="editor-slug" placeholder="slug (no spaces)" style="width:100%; margin-top:8px; padding:8px; border-radius:8px"/>
+      <input id="editor-front-type" placeholder="type (Character/Place/...)" style="width:100%; margin-top:8px; padding:8px; border-radius:8px"/>
+      <input id="editor-image" placeholder="portrait image URL" style="width:100%; margin-top:8px; padding:8px; border-radius:8px"/>
+      <input id="editor-bg" placeholder="background image URL" style="width:100%; margin-top:8px; padding:8px; border-radius:8px"/>
+      <input id="editor-music" placeholder="music URL (optional)" style="width:100%; margin-top:8px; padding:8px; border-radius:8px"/>
+      <textarea id="editor-content" spellcheck="true" rows="14"></textarea>
+      <div class="editor-actions">
+        <button id="editor-save">Save (local)</button>
+        <button id="editor-export">Copy Markdown</button>
+        <button id="editor-download">Download .md</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    // Single-file Idk wiki (all-in-one). Drops-in to GitHub Pages as index.html.
+    // - Dark-only Obsidian-inspired UI
+    // - Card entries, per-entry portrait/background/music
+    // - Obsidian-style [[links]] resolved between entries
+    // - Cytoscape graph that updates when entries are edited locally
+    // - Simple editor (localStorage). Use "Copy Markdown" or "Download .md" to persist to repo via PR.
+
+    const DEFAULT_CONTENT = [
+      {
+        title: "Shin",
+        slug: "shin",
+        meta: { type: "Character" },
+        content:
+`---
+title: "Shin"
+slug: "shin"
+type: "Character"
+image: "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?q=80&w=800&auto=format&fit=crop"
+background: "https://images.unsplash.com/photo-1503264116251-35a269479413?q=80&w=1600&auto=format&fit=crop"
+music: ""
+---
+# Shin
+
+Shin is the protagonist of the story. Uses a quiet, observant tone and is often linked with [[The Ruins]] and [[Astra]].
+
+Appearance and small notes.
+
+Traits:
+- stoic
+- curious
+
+See also: [[Astra]], [[The Ruins]]`
+      },
+      {
+        title: "Astra",
+        slug: "astra",
+        meta: { type: "Creature" },
+        content:
+`---
+title: "Astra"
+slug: "astra"
+type: "Creature"
+image: ""
+background: ""
+music: ""
+---
+# Astra
+
+A mysterious being that appears within the skies. Connected to [[Shin]].
+`
+      },
+      {
+        title: "The Ruins",
+        slug: "the-ruins",
+        meta: { type: "Place" },
+        content:
+`---
+title: "The Ruins"
+slug: "the-ruins"
+type: "Place"
+image: ""
+background: ""
+music: ""
+---
+# The Ruins
+
+Old stone structures with strange geometry. Mentioned by [[Shin]].
+`
+      }
+    ];
+
+    // Simple utilities
+    function qs(s, r=document) { return r.querySelector(s) }
+    function qsa(s, r=document) { return Array.from(r.querySelectorAll(s)) }
+    function slugify(s){ return String(s||'').trim().toLowerCase().replace(/\s+/g,'-').replace(/[^a-z0-9\-]/g,'') }
+
+    // In-memory store
+    const contentCache = new Map(); // slug -> entry {title, slug, meta, content}
+    let indexData = []; // array of entries
+    let cy = null;
+
+    // Initialize from embedded content + localStorage edits
+    function loadInitialContent(){
+      indexData = DEFAULT_CONTENT.map(e => {
+        // ensure parsed meta from frontmatter is used if present
+        const parsed = parseFrontmatter(e.content || '');
+        const meta = Object.assign({}, e.meta || {}, parsed.meta || {});
+        return {
+          title: parsed.meta?.title || e.title || e.slug,
+          slug: parsed.meta?.slug || e.slug || slugify(e.title),
+          meta,
+          content: e.content
+        };
+      });
+
+      // integrate saved local edits
+      for (let i=0;i<localStorage.length;i++){
+        const key = localStorage.key(i);
+        if (!key || !key.startsWith('local:')) continue;
+        const slug = key.slice(6);
+        const md = localStorage.getItem(key);
+        const parsed = parseFrontmatter(md);
+        const meta = parsed.meta || {};
+        const title = meta.title || slug;
+        const existing = indexData.find(x=>x.slug===slug);
+        const entry = { title, slug, meta, content: md };
+        if (existing) {
+          Object.assign(existing, entry);
+        } else {
+          indexData.push(entry);
+        }
+      }
+
+      // canonicalize cache
+      indexData.forEach(e => contentCache.set(e.slug, e));
+    }
+
+    function parseFrontmatter(md){
+      const res = { meta: {}, md: md || '' };
+      const m = md.match(/^\s*---\n([\s\S]*?)\n---\n?/);
+      if (m) {
+        const body = m[1];
+        body.split('\n').forEach(line=>{
+          const kv = line.split(':');
+          const key = kv.shift()?.trim();
+          const val = kv.join(':').trim();
+          if (key) res.meta[key] = val.replace(/^["']|["']$/g,'');
+        });
+        res.md = md.slice(m[0].length);
+      }
+      return res;
+    }
+
+    function resolveWikiLinks(html){
+      return html.replace(/\[\[([^\]]+)\]\]/g, (m, name) => {
+        const s = slugify(name);
+        const found = contentCache.get(s);
+        const classes = 'wikilink';
+        if (found) {
+          return `<a class="${classes}" data-slug="${found.slug}">${DOMPurify.sanitize(name)}</a>`;
+        } else {
+          return `<a class="${classes}" data-slug="${s}" data-missing="true">${DOMPurify.sanitize(name)}</a>`;
+        }
+      });
+    }
+
+    function buildEntryHtml(entry){
+      const parsed = parseFrontmatter(entry.content || '');
+      const meta = Object.assign({}, entry.meta || {}, parsed.meta || {});
+      const md = parsed.md || '';
+      const rawHtml = marked.parse(md);
+      const withLinks = resolveWikiLinks(rawHtml);
+      const safe = DOMPurify.sanitize(withLinks, {ADD_ATTR: ['data-slug','data-missing']});
+      return { meta, html: safe };
+    }
+
+    function renderEntriesList(){
+      const list = qs('#entries-list');
+      list.innerHTML = '';
+      indexData.sort((a,b)=> (a.meta?.type||'').localeCompare(b.meta?.type||'') || (a.title||'').localeCompare(b.title||''));
+      indexData.forEach(e=>{
+        const el = document.createElement('div');
+        el.className = 'entry-tile';
+        el.innerHTML = `<div style="flex:1">
+          <div class="title">${DOMPurify.sanitize(e.title)}</div>
+          <div class="meta">${DOMPurify.sanitize(e.meta?.type || '')}</div>
+        </div>`;
+        el.onclick = ()=> openEntry(e.slug);
+        list.appendChild(el);
+      });
+    }
+
+    function openEntry(slug){
+      const entry = contentCache.get(slug);
+      if (!entry) return alert('Entry not found. Create it with the editor.');
+      const view = qs('#entry-view');
+      view.classList.remove('empty');
+      view.innerHTML = '';
+      const { meta, html } = buildEntryHtml(entry);
+
+      // hero
+      const hero = document.createElement('div'); hero.className = 'entry-hero';
+      const portrait = document.createElement('div'); portrait.className = 'portrait';
+      if (meta.image) portrait.style.backgroundImage = `url(${meta.image})`;
+      const info = document.createElement('div'); info.className = 'infobox';
+      info.innerHTML = `<h2>${DOMPurify.sanitize(entry.title)}</h2>
+        <div class="meta">${DOMPurify.sanitize(meta.type || '')} • ${DOMPurify.sanitize(entry.slug)}</div>
+        <div style="margin-top:8px">
+          <button id="edit-button">Edit</button>
+          <button id="download-md" style="margin-left:8px">Download</button>
+        </div>`;
+      hero.appendChild(portrait); hero.appendChild(info);
+      view.appendChild(hero);
+
+      // background
+      if (meta.background) {
+        view.style.backgroundImage = `linear-gradient(rgba(0,0,0,0.45), rgba(0,0,0,0.45)), url(${meta.background})`;
+        view.style.backgroundSize = 'cover';
+        view.style.backgroundPosition = 'center';
+      } else {
+        view.style.backgroundImage = 'none';
+      }
+
+      // music
+      if (meta.music) {
+        const audioWrap = document.createElement('div');
+        audioWrap.style.marginTop = '12px';
+        audioWrap.innerHTML = `<audio controls src="${meta.music}" style="width:100%"></audio>`;
+        view.appendChild(audioWrap);
+      }
+
+      // body
+      const body = document.createElement('div'); body.className = 'entry-body';
+      body.innerHTML = html;
+      body.addEventListener('click', e=>{
+        const a = e.target.closest('a[data-slug]');
+        if (!a) return;
+        const s = a.dataset.slug;
+        if (a.dataset.missing) {
+          openEditorFor(s, a.textContent);
+        } else {
+          openEntry(s);
+        }
+      });
+
+      view.appendChild(body);
+
+      qs('#edit-button').onclick = ()=> openEditorFor(entry.slug);
+      qs('#download-md').onclick = ()=> downloadMarkdown(entry);
+    }
+
+    function openEditorFor(slug, titleGuess=''){
+      const modal = qs('#editor-modal');
+      modal.classList.remove('hidden');
+      const slugInput = qs('#editor-slug');
+      const typeInput = qs('#editor-front-type');
+      const imgInput = qs('#editor-image');
+      const bgInput = qs('#editor-bg');
+      const musicInput = qs('#editor-music');
+      const mdArea = qs('#editor-content');
+
+      const entry = contentCache.get(slug);
+      if (entry) {
+        const parsed = parseFrontmatter(entry.content || '');
+        const meta = Object.assign({}, entry.meta || {}, parsed.meta || {});
+        slugInput.value = entry.slug;
+        typeInput.value = meta.type || '';
+        imgInput.value = meta.image || '';
+        bgInput.value = meta.background || '';
+        musicInput.value = meta.music || '';
+        mdArea.value = parsed.md || '';
+        qs('#editor-title').textContent = `Edit: ${entry.title}`;
+      } else {
+        slugInput.value = slug;
+        typeInput.value = '';
+        imgInput.value = '';
+        bgInput.value = '';
+        musicInput.value = '';
+        mdArea.value = `# ${titleGuess || slug}\n\nWrite your entry here. Use [[Other Entry]] to link.`;
+        qs('#editor-title').textContent = `New: ${slug}`;
+      }
+
+      qs('#editor-close').onclick = ()=> modal.classList.add('hidden');
+
+      qs('#editor-save').onclick = ()=>{
+        const newSlug = slugInput.value.trim() || slug;
+        const front = [
+          '---',
+          `title: "${(qs('#editor-title').textContent.replace(/^Edit:|New:/,'').trim()) || newSlug}"`,
+          `slug: "${newSlug}"`,
+          `type: "${typeInput.value.trim()}"`,
+          `image: "${imgInput.value.trim()}"`,
+          `background: "${bgInput.value.trim()}"`,
+          `music: "${musicInput.value.trim()}"`,
+          '---\n'
+        ].join('\n');
+        const combined = front + mdArea.value;
+        const key = `local:${newSlug}`;
+        localStorage.setItem(key, combined);
+
+        const parsed = parseFrontmatter(combined);
+        const meta = parsed.meta || {};
+        const entryObj = { title: meta.title || newSlug, slug: newSlug, meta, content: combined };
+
+        // update indexData and cache
+        const idx = indexData.findIndex(x=>x.slug===newSlug);
+        if (idx>=0) indexData[idx] = entryObj;
+        else indexData.push(entryObj);
+        contentCache.set(newSlug, entryObj);
+
+        renderEntriesList();
+        rebuildGraph();
+        modal.classList.add('hidden');
+        openEntry(newSlug);
+        alert('Saved locally. Use "Copy Markdown" or "Download .md" to persist to the repo (create a PR).');
+      };
+
+      qs('#editor-export').onclick = ()=>{
+        const newSlug = slugInput.value.trim() || slug;
+        const front = [
+          '---',
+          `title: "${(qs('#editor-title').textContent.replace(/^Edit:|New:/,'').trim()) || newSlug}"`,
+          `slug: "${newSlug}"`,
+          `type: "${typeInput.value.trim()}"`,
+          `image: "${imgInput.value.trim()}"`,
+          `background: "${bgInput.value.trim()}"`,
+          `music: "${musicInput.value.trim()}"`,
+          '---\n'
+        ].join('\n');
+        const txt = front + mdArea.value;
+        navigator.clipboard.writeText(txt).then(()=> alert('Markdown copied to clipboard — paste into a new file in /content and create a PR.'));
+      };
+
+      qs('#editor-download').onclick = ()=>{
+        const newSlug = slugInput.value.trim() || slug;
+        const front = [
+          '---',
+          `title: "${(qs('#editor-title').textContent.replace(/^Edit:|New:/,'').trim()) || newSlug}"`,
+          `slug: "${newSlug}"`,
+          `type: "${typeInput.value.trim()}"`,
+          `image: "${imgInput.value.trim()}"`,
+          `background: "${bgInput.value.trim()}"`,
+          `music: "${musicInput.value.trim()}"`,
+          '---\n'
+        ].join('\n');
+        const txt = front + mdArea.value;
+        const blob = new Blob([txt], {type:'text/markdown'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${newSlug}.md`;
+        a.click();
+        URL.revokeObjectURL(url);
+      };
+    }
+
+    function downloadMarkdown(entry){
+      const parsed = parseFrontmatter(entry.content || '');
+      const meta = parsed.meta || {};
+      const front = [
+        '---',
+        `title: "${meta.title || entry.slug}"`,
+        `slug: "${entry.slug}"`,
+        `type: "${meta.type || ''}"`,
+        `image: "${meta.image || ''}"`,
+        `background: "${meta.background || ''}"`,
+        `music: "${meta.music || ''}"`,
+        '---\n'
+      ].join('\n');
+      const txt = front + parsed.md;
+      const blob = new Blob([txt], {type:'text/markdown'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${entry.slug}.md`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function buildGraphElements(){
+      const nodes = indexData.map(e=>({data:{id:e.slug, label:e.title, type:e.meta?.type || ''}}));
+      const edges = [];
+      const linkRegex = /\[\[([^\]]+)\]\]/g;
+      indexData.forEach(e=>{
+        const text = e.content || '';
+        let m;
+        while ((m = linkRegex.exec(text)) !== null) {
+          const name = m[1];
+          const s = slugify(name);
+          if (contentCache.has(s)) {
+            edges.push({data:{source:e.slug, target:s}});
+          } else {
+            nodes.push({data:{id:s, label:name + ' (missing)', type:'missing'}, classes:'ghost'});
+            edges.push({data:{source:e.slug, target:s}});
+          }
+        }
+      });
+      const seen = new Map();
+      nodes.forEach(n=> seen.set(n.data.id, n));
+      return { nodes: Array.from(seen.values()), edges };
+    }
+
+    function rebuildGraph(){
+      const el = qs('#graph');
+      const {nodes, edges} = buildGraphElements();
+      if (!cy) {
+        cy = cytoscape({
+          container: el,
+          elements: {nodes, edges},
+          style: [
+            {selector:'node', style:{'label':'data(label)','color':'#dbe9f5','text-valign':'center','text-halign':'center','background-color':'#143241','width': 36,'height':36,'font-size':10,'text-wrap':'wrap','text-max-width':80}},
+            {selector:'.ghost', style:{'background-color':'#3a3a3a','opacity':0.6,'font-style':'italic'}},
+            {selector:'edge', style:{'width':2,'line-color':'rgba(255,255,255,0.06)'}},
+          ],
+          layout: {name:'cose', idealEdgeLength: 60, nodeOverlap: 8, animate: true}
+        });
+        cy.on('tap', 'node', evt => {
+          const id = evt.target.id();
+          openEntry(id);
+        });
+      } else {
+        cy.elements().remove();
+        cy.add(nodes.concat(edges));
+        cy.layout({name:'cose', idealEdgeLength: 60, nodeOverlap: 8, animate: true}).run();
+      }
+    }
+
+    function init(){
+      loadInitialContent();
+      renderEntriesList();
+      rebuildGraph();
+
+      // search
+      qs('#search').addEventListener('input', (e)=>{
+        const q = e.target.value.toLowerCase().trim();
+        const list = q ? indexData.filter(x => ((x.title||'') + ' ' + (x.meta?.type||'') + ' ' + (x.slug||'')).toLowerCase().includes(q)) : indexData;
+        const container = qs('#entries-list');
+        container.innerHTML = '';
+        list.forEach(e=>{
+          const el = document.createElement('div');
+          el.className = 'entry-tile';
+          el.innerHTML = `<div style="flex:1">
+            <div class="title">${DOMPurify.sanitize(e.title)}</div>
+            <div class="meta">${DOMPurify.sanitize(e.meta?.type || '')}</div>
+          </div>`;
+          el.onclick = ()=> openEntry(e.slug);
+          container.appendChild(el);
+        });
+      });
+
+      qs('#new-entry').onclick = ()=> {
+        const slugPrompt = prompt('Slug for new entry (no spaces):');
+        if (!slugPrompt) return;
+        openEditorFor(slugify(slugPrompt), slugPrompt);
+      };
+    }
+
+    // run
+    init();
+
+    // Expose for debugging in console
+    window.__idk = { indexData, contentCache, openEditorFor, openEntry, rebuildGraph };
+  </script>
+</body>
+</html>
+``` 
